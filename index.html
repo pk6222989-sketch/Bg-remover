@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google AI BG Remover (Offline)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+
+        body {
+            font-family: 'Orbitron', sans-serif;
+            background-color: #050505;
+            background-image: radial-gradient(circle at 50% 0%, #112 0%, #000 70%);
+        }
+
+        /* Cyberpunk Neon FX */
+        .neon-text {
+            text-shadow: 0 0 5px #0ff, 0 0 10px #0ff, 0 0 20px #0ff;
+        }
+        .neon-border {
+            border: 1px solid #0ff;
+            box-shadow: inset 0 0 10px rgba(0, 255, 255, 0.2), 0 0 15px rgba(0, 255, 255, 0.4);
+        }
+        .neon-btn {
+            background: rgba(0, 255, 255, 0.1);
+            border: 1px solid #0ff;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
+            transition: all 0.3s ease-in-out;
+        }
+        .neon-btn:hover:not(:disabled) {
+            background: rgba(0, 255, 255, 0.3);
+            box-shadow: 0 0 20px #0ff, 0 0 40px #0ff;
+            text-shadow: 0 0 5px #fff;
+        }
+        .neon-btn:disabled {
+            border-color: #333;
+            box-shadow: none;
+            color: #555;
+            cursor: not-allowed;
+            background: transparent;
+        }
+
+        /* Transparency Checkered Background */
+        .transparent-bg {
+            background-color: #1a1a1a;
+            background-image: 
+                linear-gradient(45deg, #2a2a2a 25%, transparent 25%, transparent 75%, #2a2a2a 75%, #2a2a2a),
+                linear-gradient(45deg, #2a2a2a 25%, transparent 25%, transparent 75%, #2a2a2a 75%, #2a2a2a);
+            background-size: 20px 20px;
+            background-position: 0 0, 10px 10px;
+        }
+
+        /* Responsive Canvas */
+        canvas {
+            max-width: 100%;
+            max-height: 60vh;
+            object-fit: contain;
+        }
+    </style>
+</head>
+<body class="text-white min-h-screen flex flex-col items-center justify-center p-4">
+
+    <header class="mb-8 text-center">
+        <h1 class="text-3xl md:text-5xl font-bold text-cyan-400 neon-text mb-2">AI BG REMOVER</h1>
+        <p class="text-cyan-200 text-sm tracking-widest opacity-80">OFFLINE • NEURAL • ENGINE</p>
+    </header>
+
+    <main class="w-full max-w-2xl bg-black/50 backdrop-blur-md rounded-xl neon-border p-6 flex flex-col items-center gap-6">
+        
+        <div class="w-full">
+            <label for="imageUpload" class="block w-full border-2 border-dashed border-cyan-500/50 hover:border-cyan-400 rounded-lg p-8 text-center cursor-pointer transition-colors bg-cyan-950/20">
+                <span class="text-cyan-400 text-lg">📁 Select Image</span>
+                <p class="text-xs text-gray-400 mt-2">JPG, PNG (Processed Locally)</p>
+                <input type="file" id="imageUpload" accept="image/*" class="hidden">
+            </label>
+        </div>
+
+        <img id="hiddenImage" class="hidden" alt="Source">
+
+        <div class="flex flex-col md:flex-row gap-4 w-full justify-center items-center">
+            <button id="removeBtn" disabled class="neon-btn text-cyan-400 font-bold py-3 px-6 rounded-lg w-full md:w-auto flex-1">
+                Remove Background 🪄
+            </button>
+            <button id="downloadBtn" class="hidden bg-cyan-500 text-black font-bold py-3 px-6 rounded-lg w-full md:w-auto shadow-[0_0_15px_#0ff] hover:bg-cyan-400 transition-colors">
+                Download HD 💾
+            </button>
+        </div>
+
+        <div id="statusText" class="text-sm text-cyan-500 tracking-wide font-mono min-h-[1.5rem]">
+            Awaiting image...
+        </div>
+
+        <div id="canvasContainer" class="w-full rounded-lg overflow-hidden neon-border transparent-bg flex justify-center items-center hidden relative">
+            <canvas id="resultCanvas"></canvas>
+        </div>
+
+    </main>
+
+    <footer class="mt-8 text-xs text-gray-500 font-mono">
+        POWERED BY MEDIAPIPE SELFIE SEGMENTATION • 100% IN-BROWSER
+    </footer>
+
+    <script>
+        // DOM Elements
+        const imageUpload = document.getElementById('imageUpload');
+        const hiddenImage = document.getElementById('hiddenImage');
+        const removeBtn = document.getElementById('removeBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const statusText = document.getElementById('statusText');
+        const canvasContainer = document.getElementById('canvasContainer');
+        const resultCanvas = document.getElementById('resultCanvas');
+        const ctx = resultCanvas.getContext('2d');
+
+        // Initialize MediaPipe Selfie Segmentation
+        const selfieSegmentation = new SelfieSegmentation({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`;
+            }
+        });
+        
+        selfieSegmentation.setOptions({
+            modelSelection: 1 // 1 = General use
+        });
+
+        // Handle MediaPipe Results
+        selfieSegmentation.onResults((results) => {
+            // Match canvas size to the native HD resolution of the original image
+            resultCanvas.width = hiddenImage.naturalWidth;
+            resultCanvas.height = hiddenImage.naturalHeight;
+
+            // Clear previous render
+            ctx.clearRect(0, 0, resultCanvas.width, resultCanvas.height);
+
+            // 1. Draw original image
+            ctx.drawImage(results.image, 0, 0, resultCanvas.width, resultCanvas.height);
+
+            // 2. Apply destination-in composite operation
+            ctx.globalCompositeOperation = 'destination-in';
+
+            // 3. Draw the segmentation mask (keeps only the person)
+            ctx.drawImage(results.segmentationMask, 0, 0, resultCanvas.width, resultCanvas.height);
+
+            // 4. Reset composite operation
+            ctx.globalCompositeOperation = 'source-over';
+
+            // Update UI
+            statusText.textContent = "Extraction Complete. ✨";
+            statusText.className = "text-sm text-green-400 tracking-wide font-mono min-h-[1.5rem] neon-text";
+            downloadBtn.classList.remove('hidden');
+        });
+
+        // Handle File Upload
+        imageUpload.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            
+            reader.onload = (event) => {
+                hiddenImage.src = event.target.result;
+                
+                hiddenImage.onload = () => {
+                    // Setup preview
+                    resultCanvas.width = hiddenImage.naturalWidth;
+                    resultCanvas.height = hiddenImage.naturalHeight;
+                    ctx.clearRect(0, 0, resultCanvas.width, resultCanvas.height);
+                    ctx.drawImage(hiddenImage, 0, 0);
+                    
+                    canvasContainer.classList.remove('hidden');
+                    removeBtn.disabled = false;
+                    downloadBtn.classList.add('hidden');
+                    
+                    statusText.textContent = "Image loaded. Ready for extraction.";
+                    statusText.className = "text-sm text-cyan-400 tracking-wide font-mono min-h-[1.5rem]";
+                };
+            };
+            
+            reader.readAsDataURL(file);
+        });
+
+        // Handle Remove Background Click
+        removeBtn.addEventListener('click', async () => {
+            if (!hiddenImage.src) return;
+
+            // UI Feedback
+            removeBtn.disabled = true;
+            statusText.textContent = "Processing neural network... 🪄 (First run takes longer)";
+            statusText.className = "text-sm text-yellow-400 tracking-wide font-mono min-h-[1.5rem] animate-pulse";
+
+            try {
+                // Pass the hidden HTMLImageElement to MediaPipe
+                await selfieSegmentation.send({ image: hiddenImage });
+            } catch (error) {
+                console.error("MediaPipe Error:", error);
+                statusText.textContent = "Error: Failed to process image.";
+                statusText.className = "text-sm text-red-500 tracking-wide font-mono min-h-[1.5rem]";
+            } finally {
+                removeBtn.disabled = false;
+            }
+        });
+
+        // Handle HD Download
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = `cyber_bg_removed_${Date.now()}.png`;
+            // HD output directly from native canvas resolution
+            link.href = resultCanvas.toDataURL('image/png');
+            link.click();
+        });
+    </script>
+</body>
+</html>
